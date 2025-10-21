@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+# Simple wrapper to create/activate venv, install deps (once) and run the parser.
+# Usage:
+#   ./slovlex-parser [--venv PATH] [--no-install] [--no-browser-install] -- <args for python script>
+# Example:
+#   ./slovlex-parser -- https://... -o output.csv --insecure --docx output.docx
+
+set -euo pipefail
+
+# defaults
+VENV_DIR=".venv"
+DO_INSTALL=true
+DO_PLAYWRIGHT_INSTALL=true
+
+# parse wrapper options until "--"
+SCRIPT_ARGS=()
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --venv)
+      VENV_DIR="$2"; shift 2;;
+    --no-install)
+      DO_INSTALL=false; shift;;
+    --no-browser-install)
+      DO_PLAYWRIGHT_INSTALL=false; shift;;
+    --)
+      shift
+      SCRIPT_ARGS=( "$@" )
+      break;;
+    *)
+      # if no "--" provided, pass remaining args to script
+      SCRIPT_ARGS+=( "$1" ); shift;;
+  esac
+done
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REQ_FILE="$ROOT_DIR/requirements.txt"
+PARSER="$ROOT_DIR/scripts/parse_pripomienky.py"
+
+echo "project root: $ROOT_DIR"
+echo "venv: $VENV_DIR"
+echo "install deps: $DO_INSTALL"
+echo "install playwright browsers: $DO_PLAYWRIGHT_INSTALL"
+echo "parser: $PARSER"
+echo "script args: ${SCRIPT_ARGS[*]:-<none>}"
+
+# create venv if needed
+if [[ ! -d "$VENV_DIR" ]]; then
+  echo "Creating virtualenv at $VENV_DIR..."
+  python3 -m venv "$VENV_DIR"
+fi
+
+# shellcheck source=/dev/null
+source "$VENV_DIR/bin/activate"
+
+# upgrade pip setuptools wheel
+python -m pip install --upgrade pip setuptools wheel
+
+if $DO_INSTALL && [[ -f "$REQ_FILE" ]]; then
+  echo "Installing pip dependencies from $REQ_FILE..."
+  pip install -r "$REQ_FILE"
+fi
+
+# ensure playwright browsers installed (if requested and playwright package present)
+if $DO_PLAYWRIGHT_INSTALL; then
+  if python -c "import importlib, sys; print(importlib.util.find_spec('playwright') is not None)" 2>/dev/null | grep -q True; then
+    echo "Installing Playwright browser binaries (chromium)..."
+    python -m playwright install chromium
+  else
+    echo "Playwright Python package not present in venv; skipping browser install."
+  fi
+fi
+
+# run parser
+if [[ ! -f "$PARSER" ]]; then
+  echo "Parser script not found: $PARSER" >&2
+  exit 2
+fi
+
+echo "Running parser..."
+python "$PARSER" "${SCRIPT_ARGS[@]}"
+EXIT_CODE=$?
+
+echo "Done (exit $EXIT_CODE)."
+exit $EXIT_CODE
